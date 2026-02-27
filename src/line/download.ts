@@ -12,18 +12,21 @@ export async function downloadLineMedia(
   messageId: string,
   channelAccessToken: string,
   maxBytes = 10 * 1024 * 1024,
+  originalFilename?: string,
 ): Promise<DownloadResult> {
   const client = new messagingApi.MessagingApiBlobClient({
     channelAccessToken,
   });
 
-  const response = await client.getMessageContent(messageId);
+  const httpResponse = await client.getMessageContentWithHttpInfo(messageId);
 
-  // response is a Readable stream
+  const contentType = httpResponse.httpResponse.headers.get("content-type") ?? undefined;
+
+  // httpResponse.body is a Readable stream
   const chunks: Buffer[] = [];
   let totalSize = 0;
 
-  for await (const chunk of response as AsyncIterable<Buffer>) {
+  for await (const chunk of httpResponse.body as AsyncIterable<Buffer>) {
     totalSize += chunk.length;
     if (totalSize > maxBytes) {
       throw new Error(`Media exceeds ${Math.round(maxBytes / (1024 * 1024))}MB limit`);
@@ -35,7 +38,7 @@ export async function downloadLineMedia(
 
   // Save to ~/.openclaw/media/inbound/ so sandbox can access the file.
   // Previously saved to /tmp/openclaw/ which was outside the sandbox root.
-  const saved = await saveMediaBuffer(buffer, undefined, "inbound", maxBytes);
+  const saved = await saveMediaBuffer(buffer, contentType, "inbound", maxBytes, originalFilename);
 
   logVerbose(`line: downloaded media ${messageId} to ${saved.path} (${saved.size} bytes)`);
 
