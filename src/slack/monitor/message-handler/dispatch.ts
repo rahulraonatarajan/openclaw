@@ -202,6 +202,7 @@ export async function dispatchPreparedSlackMessage(prepared: PreparedSlackMessag
       replyThreadTs,
       replyToMode: ctx.replyToMode,
       ...(slackIdentity ? { identity: slackIdentity } : {}),
+      cfg,
     });
     replyPlan.markSent();
   };
