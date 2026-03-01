@@ -1,8 +1,8 @@
 import { z } from "zod";
+import { AgentModelSchema, AgentModelObjectSchema } from "./zod-schema.agent-model.js";
 import {
   HeartbeatSchema,
   AgentSandboxSchema,
-  AgentModelSchema,
   MemorySearchSchema,
 } from "./zod-schema.agent-runtime.js";
 import {
@@ -15,8 +15,14 @@ import {
 
 export const AgentDefaultsSchema = z
   .object({
-    model: AgentModelSchema.optional(),
-    imageModel: AgentModelSchema.optional(),
+    model: z.lazy(() => AgentModelObjectSchema).optional(),
+    imageModel: z
+      .object({
+        primary: z.string().optional(),
+        fallbacks: z.array(z.string()).optional(),
+      })
+      .strict()
+      .optional(),
     models: z
       .record(
         z.string(),
