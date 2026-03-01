@@ -26,6 +26,7 @@ export type MonitorFeishuOpts = {
 const wsClients = new Map<string, Lark.WSClient>();
 const httpServers = new Map<string, http.Server>();
 const botOpenIds = new Map<string, string>();
+const botNames = new Map<string, string>();
 const FEISHU_WEBHOOK_MAX_BODY_BYTES = 1024 * 1024;
 const FEISHU_WEBHOOK_BODY_TIMEOUT_MS = 30_000;
 const FEISHU_WEBHOOK_RATE_LIMIT_WINDOW_MS = 60_000;
@@ -234,12 +235,12 @@ export async function resolveReactionSyntheticEvent(
   };
 }
 
-async function fetchBotOpenId(account: ResolvedFeishuAccount): Promise<string | undefined> {
+async function fetchBotInfo(account: ResolvedFeishuAccount): Promise<{ openId?: string; name?: string }> {
   try {
     const result = await probeFeishu(account);
-    return result.ok ? result.botOpenId : undefined;
+    return result.ok ? { openId: result.botOpenId, name: result.botName } : {};
   } catch {
-    return undefined;
+    return {};
   }
 }
 
@@ -270,6 +271,7 @@ function registerEventHandlers(
           cfg,
           event,
           botOpenId: botOpenIds.get(accountId),
+          botName: botNames.get(accountId),
           runtime,
           chatHistories,
           accountId,
@@ -358,6 +360,7 @@ function registerEventHandlers(
           cfg,
           event,
           botOpenId: botOpenIds.get(accountId),
+          botName: botNames.get(accountId),
           runtime,
           accountId,
         });
@@ -391,9 +394,12 @@ async function monitorSingleAccount(params: MonitorAccountParams): Promise<void>
   const log = runtime?.log ?? console.log;
 
   // Fetch bot open_id
-  const botOpenId = await fetchBotOpenId(account);
+  const botInfo = await fetchBotInfo(account);
+  const botOpenId = botInfo.openId;
+  const botName = botInfo.name ?? account.config?.botName;
   botOpenIds.set(accountId, botOpenId ?? "");
-  log(`feishu[${accountId}]: bot open_id resolved: ${botOpenId ?? "unknown"}`);
+  botNames.set(accountId, botName ?? "");
+  log(`feishu[${accountId}]: bot open_id resolved: ${botOpenId ?? "unknown"}, name: ${botName ?? "unknown"}`);
 
   const connectionMode = account.config.connectionMode ?? "websocket";
   if (connectionMode === "webhook" && !account.verificationToken?.trim()) {
