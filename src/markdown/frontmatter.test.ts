@@ -68,6 +68,56 @@ metadata:
     expect(parsed.openclaw?.events).toEqual(["command:new"]);
   });
 
+  it("preserves description containing mid-string colons", () => {
+    const content = `---
+name: anime-skill
+description: Use anime style IMPORTANT: Must be kawaii
+---
+`;
+    const result = parseFrontmatterBlock(content);
+    expect(result.name).toBe("anime-skill");
+    expect(result.description).toBe("Use anime style IMPORTANT: Must be kawaii");
+  });
+
+  it("preserves YAML block scalars starting with {", () => {
+    const content = `---
+name: block-test
+description: |
+  {json-ish text here}
+---
+`;
+    const result = parseFrontmatterBlock(content);
+    expect(result.name).toBe("block-test");
+    expect(result.description).toBe("{json-ish text here}");
+  });
+
+  it("preserves YAML block scalars with chomping indicators starting with {", () => {
+    const content = `---
+name: chomp-test
+description: |-
+  {json-ish text here}
+---
+`;
+    const result = parseFrontmatterBlock(content);
+    expect(result.name).toBe("chomp-test");
+    expect(result.description).toBe("{json-ish text here}");
+  });
+
+  it("preserves nested YAML mappings as JSON objects", () => {
+    const content = `---
+name: nested-test
+metadata:
+  openclaw:
+    events:
+      - command:new
+---
+`;
+    const result = parseFrontmatterBlock(content);
+    expect(result.name).toBe("nested-test");
+    const parsed = JSON.parse(result.metadata ?? "");
+    expect(parsed.openclaw?.events).toEqual(["command:new"]);
+  });
+
   it("returns empty when frontmatter is missing", () => {
     const content = "# No frontmatter";
     expect(parseFrontmatterBlock(content)).toEqual({});
