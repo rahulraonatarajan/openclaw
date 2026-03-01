@@ -55,6 +55,8 @@ struct SettingsTab: View {
     @State private var showResetOnboardingAlert: Bool = false
     @State private var activeFeatureHelp: FeatureHelp?
     @State private var suppressCredentialPersist: Bool = false
+    @State private var elevenLabsApiKeyInput: String = ""
+    @State private var elevenLabsKeyIsStored: Bool = false
 
     private let gatewayLogger = Logger(subsystem: "ai.openclaw.ios", category: "GatewaySettings")
 
@@ -316,26 +318,46 @@ struct SettingsTab: View {
 
                         DisclosureGroup("Advanced") {
                             VStack(alignment: .leading, spacing: 8) {
-                                Text("Talk Voice (Gateway)")
+                                Text("Talk Voice (ElevenLabs)")
                                     .font(.footnote.weight(.semibold))
                                     .foregroundStyle(.secondary)
                                 LabeledContent("Provider", value: "ElevenLabs")
                                 LabeledContent(
                                     "API Key",
-                                    value: self.appModel.talkMode.gatewayTalkConfigLoaded
-                                        ? (
-                                            self.appModel.talkMode.gatewayTalkApiKeyConfigured
-                                                ? "Configured"
-                                                : "Not configured"
-                                        )
-                                        : "Not loaded")
+                                    value: self.appModel.talkMode.gatewayTalkApiKeyConfigured
+                                        ? "Configured" : "Not set")
+                                SecureField("ElevenLabs API Key", text: self.$elevenLabsApiKeyInput)
+                                    .textInputAutocapitalization(.never)
+                                    .autocorrectionDisabled()
+                                HStack {
+                                    Button("Save Key") {
+                                        let trimmed = self.elevenLabsApiKeyInput
+                                            .trimmingCharacters(in: .whitespacesAndNewlines)
+                                        guard !trimmed.isEmpty else { return }
+                                        GatewaySettingsStore.saveTalkProviderApiKey(trimmed, provider: "elevenlabs")
+                                        self.elevenLabsKeyIsStored = true
+                                        self.elevenLabsApiKeyInput = ""
+                                        self.appModel.reloadTalkConfig()
+                                    }
+                                    .disabled(self.elevenLabsApiKeyInput
+                                        .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                                    if self.elevenLabsKeyIsStored {
+                                        Spacer()
+                                        Button("Clear Key", role: .destructive) {
+                                            GatewaySettingsStore.saveTalkProviderApiKey(nil, provider: "elevenlabs")
+                                            self.elevenLabsKeyIsStored = false
+                                            self.elevenLabsApiKeyInput = ""
+                                            self.appModel.reloadTalkConfig()
+                                        }
+                                    }
+                                }
                                 LabeledContent(
                                     "Default Model",
                                     value: self.appModel.talkMode.gatewayTalkDefaultModelId ?? "eleven_v3 (fallback)")
                                 LabeledContent(
                                     "Default Voice",
                                     value: self.appModel.talkMode.gatewayTalkDefaultVoiceId ?? "auto (first available)")
-                                Text("Configured on gateway via talk.apiKey, talk.modelId, and talk.voiceId.")
+                                Text("Enter your ElevenLabs API key here, or configure on gateway via talk settings.")
                                     .font(.footnote)
                                     .foregroundStyle(.secondary)
                             }
@@ -428,6 +450,7 @@ struct SettingsTab: View {
                     self.gatewayPassword = GatewaySettingsStore.loadGatewayPassword(instanceId: trimmedInstanceId) ?? ""
                 }
                 self.defaultShareInstruction = ShareToAgentSettings.loadDefaultInstruction()
+                self.elevenLabsKeyIsStored = GatewaySettingsStore.loadTalkProviderApiKey(provider: "elevenlabs") != nil
                 self.appModel.refreshLastShareEventFromRelay()
                 // Keep setup front-and-center when disconnected; keep things compact once connected.
                 self.gatewayExpanded = !self.isGatewayConnected
