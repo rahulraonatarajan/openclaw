@@ -166,10 +166,16 @@ export class CallManager {
       return;
     }
 
-    // Twilio has provider-specific state for speaking (<Say> fallback) and can
-    // fail for inbound calls; keep existing Twilio behavior unchanged.
+    // Twilio outbound calls already handle initial playback via provider-specific
+    // call setup. Inbound calls should wait until Twilio has a playback route
+    // (media stream or webhook fallback) so we do not consume the greeting too early.
     if (this.provider.name === "twilio") {
-      return;
+      if (call.direction !== "inbound") {
+        return;
+      }
+      if (!this.provider.canPlayTtsNow?.(call.providerCallId)) {
+        return;
+      }
     }
 
     void this.speakInitialMessage(call.providerCallId);
