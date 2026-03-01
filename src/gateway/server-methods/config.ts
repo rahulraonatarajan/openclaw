@@ -1,5 +1,6 @@
 import { resolveAgentWorkspaceDir, resolveDefaultAgentId } from "../../agents/agent-scope.js";
 import { listChannelPlugins } from "../../channels/plugins/index.js";
+import { isDoctorHintEnabled } from "../../config/commands.js";
 import {
   CONFIG_PATH,
   loadConfig,
@@ -181,7 +182,9 @@ function buildConfigRestartSentinelPayload(params: {
   deliveryContext: ReturnType<typeof extractDeliveryInfo>["deliveryContext"];
   threadId: ReturnType<typeof extractDeliveryInfo>["threadId"];
   note: string | undefined;
+  config: OpenClawConfig;
 }): RestartSentinelPayload {
+  const { config } = params;
   return {
     kind: params.kind,
     status: "ok",
@@ -190,7 +193,7 @@ function buildConfigRestartSentinelPayload(params: {
     deliveryContext: params.deliveryContext,
     threadId: params.threadId,
     message: params.note ?? null,
-    doctorHint: formatDoctorNonInteractiveHint(),
+    doctorHint: isDoctorHintEnabled(config) ? formatDoctorNonInteractiveHint() : null,
     stats: {
       mode: params.mode,
       root: CONFIG_PATH,
@@ -371,6 +374,7 @@ export const configHandlers: GatewayRequestHandlers = {
       deliveryContext,
       threadId,
       note,
+      config: validated.config,
     });
     const sentinelPath = await tryWriteRestartSentinelPayload(payload);
     const restart = scheduleGatewaySigusr1Restart({
@@ -431,6 +435,7 @@ export const configHandlers: GatewayRequestHandlers = {
       deliveryContext,
       threadId,
       note,
+      config: parsed.config,
     });
     const sentinelPath = await tryWriteRestartSentinelPayload(payload);
     const restart = scheduleGatewaySigusr1Restart({
