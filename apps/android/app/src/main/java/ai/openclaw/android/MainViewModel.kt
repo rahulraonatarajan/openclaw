@@ -197,4 +197,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
   fun sendChat(message: String, thinking: String, attachments: List<OutgoingAttachment>) {
     runtime.sendChat(message = message, thinking = thinking, attachments = attachments)
   }
+
+  /** Retrieve the gateway token for authenticating HTTP requests (e.g. canvas WebView). */
+  fun loadGatewayToken(): String? = runtime.prefs.loadGatewayToken()
 }
