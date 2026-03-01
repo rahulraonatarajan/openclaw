@@ -26,6 +26,7 @@ import { resolveMentionGatingWithBypass } from "../../../channels/mention-gating
 import { recordInboundSession } from "../../../channels/session.js";
 import { readSessionUpdatedAt, resolveStorePath } from "../../../config/sessions.js";
 import { logVerbose, shouldLogVerbose } from "../../../globals.js";
+import { isOutboundSuppressed } from "../../../infra/outbound/suppress-outbound.js";
 import { enqueueSystemEvent } from "../../../infra/system-events.js";
 import { resolveAgentRoute } from "../../../routing/resolve-route.js";
 import { resolveThreadSessionKeys } from "../../../routing/session-key.js";
@@ -59,6 +60,11 @@ export async function prepareSlackMessage(params: {
 }): Promise<PreparedSlackMessage | null> {
   const { ctx, account, message, opts } = params;
   const cfg = ctx.cfg;
+  const slackSuppressed = isOutboundSuppressed({
+    cfg,
+    channel: "slack",
+    accountId: account.accountId,
+  });
 
   let channelInfo: {
     name?: string;
@@ -142,13 +148,17 @@ export async function prepareSlackMessage(params: {
       senderId: directUserId,
       allowFromLower,
       resolveSenderName: ctx.resolveUserName,
-      sendPairingReply: async (text) => {
-        await sendMessageSlack(message.channel, text, {
-          token: ctx.botToken,
-          client: ctx.app.client,
-          accountId: account.accountId,
-        });
-      },
+      sendPairingReply: slackSuppressed
+        ? async () => {
+            logVerbose("[suppressOutbound] Blocked Slack DM pairing reply");
+          }
+        : async (text) => {
+            await sendMessageSlack(message.channel, text, {
+              token: ctx.botToken,
+              client: ctx.app.client,
+              accountId: account.accountId,
+            });
+          },
       onDisabled: () => {
         logVerbose("slack: drop dm (dms disabled)");
       },
@@ -416,7 +426,7 @@ export async function prepareSlackMessage(params: {
 
   const ackReactionMessageTs = message.ts;
   const ackReactionPromise =
-    shouldAckReaction() && ackReactionMessageTs && ackReactionValue
+    shouldAckReaction() && ackReactionMessageTs && ackReactionValue && !slackSuppressed
       ? reactSlackMessage(message.channel, ackReactionMessageTs, ackReactionValue, {
           token: ctx.botToken,
           client: ctx.app.client,
