@@ -1,0 +1,62 @@
+name: Build and Release
+
+on:
+  push:
+    branches:
+      - fix/copilot-claude-1m-context
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: latest
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile || pnpm install
+
+      - name: Build
+        run: pnpm run build
+
+      - name: Build UI
+        run: pnpm run ui:build
+
+      - name: Pack
+        run: npm pack
+
+      - name: Get package info
+        id: pkg
+        run: |
+          echo "tgz=$(ls *.tgz)" >> $GITHUB_OUTPUT
+          PKG_VERSION=$(node -e "console.log(require('./package.json').version)")
+          echo "version=$PKG_VERSION" >> $GITHUB_OUTPUT
+          echo "sha_short=$(git rev-parse --short HEAD)" >> $GITHUB_OUTPUT
+
+      - name: Delete existing dev-latest release
+        run: gh release delete dev-latest --yes --cleanup-tag || true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Create Release
+        run: |
+          gh release create dev-latest \
+            --title "Dev Build (${{ steps.pkg.outputs.sha_short }})" \
+            --notes "Automated dev build from \`fix/copilot-claude-1m-context\` branch.
+
+          Commit: ${{ github.sha }}
+
+          Install: \`npm i -g <release-asset-url>\`" \
+            --prerelease \
+            ${{ steps.pkg.outputs.tgz }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
