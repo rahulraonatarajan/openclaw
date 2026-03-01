@@ -863,6 +863,18 @@ function createHostEditOperations(root: string, options?: { workspaceOnly?: bool
   } as const;
 }
 
+// Normalize Windows paths for consistent comparison (handles case-insensitivity and separators).
+function normalizeWindowsPathForComparison(input: string): string {
+  let normalized = path.win32.normalize(input);
+  if (normalized.startsWith("\\\\?\\")) {
+    normalized = normalized.slice(4);
+    if (normalized.toUpperCase().startsWith("UNC\\")) {
+      normalized = `\\\\${normalized.slice(4)}`;
+    }
+  }
+  return normalized.replaceAll("/", "\\").toLowerCase();
+}
+
 function toRelativePathInRoot(
   root: string,
   candidate: string,
@@ -870,6 +882,24 @@ function toRelativePathInRoot(
 ): string {
   const rootResolved = path.resolve(root);
   const resolved = path.resolve(candidate);
+
+  // On Windows, use normalized path comparison to handle case-insensitivity and separators.
+  if (process.platform === "win32") {
+    const rootForCompare = normalizeWindowsPathForComparison(rootResolved);
+    const targetForCompare = normalizeWindowsPathForComparison(resolved);
+    const relative = path.win32.relative(rootForCompare, targetForCompare);
+    if (relative === "" || relative === ".") {
+      if (options?.allowRoot) {
+        return "";
+      }
+      throw new Error(`Path escapes workspace root: ${candidate}`);
+    }
+    if (relative.startsWith("..") || path.win32.isAbsolute(relative)) {
+      throw new Error(`Path escapes workspace root: ${candidate}`);
+    }
+    return relative;
+  }
+
   const relative = path.relative(rootResolved, resolved);
   if (relative === "" || relative === ".") {
     if (options?.allowRoot) {
