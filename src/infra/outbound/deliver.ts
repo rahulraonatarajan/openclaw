@@ -549,7 +549,21 @@ async function deliverOutboundPayloadsCore(
         threadId: params.threadId ?? undefined,
       };
       if (handler.sendPayload && effectivePayload.channelData) {
-        const delivery = await handler.sendPayload(effectivePayload, sendOverrides);
+        let payloadForSend = effectivePayload;
+        // When text exceeds the chunk limit, send leading chunks as plain text and
+        // attach channelData only to the final chunk to preserve inline buttons.
+        if (handler.chunker && textLimit !== undefined) {
+          const fullText = effectivePayload.text ?? "";
+          const chunks = handler.chunker(fullText, textLimit);
+          if (chunks.length > 1) {
+            for (const chunk of chunks.slice(0, -1)) {
+              throwIfAborted(abortSignal);
+              results.push(await handler.sendText(chunk, sendOverrides));
+            }
+            payloadForSend = { ...effectivePayload, text: chunks.at(-1) ?? "" };
+          }
+        }
+        const delivery = await handler.sendPayload(payloadForSend, sendOverrides);
         results.push(delivery);
         emitMessageSent({
           success: true,

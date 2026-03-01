@@ -1043,6 +1043,48 @@ export const registerTelegramHandlers = ({
         return await bot.api.sendMessage(callbackMessage.chat.id, text, params);
       };
 
+      // Exec approval buttons bypass the general inlineButtonsScope gate —
+      // they are always routed regardless of the model-selection buttons setting.
+      // Auth mode mirrors the regular callback handler: use callback-allowlist when the
+      // account is configured for allowlist-only inline buttons so DM policy is enforced,
+      // otherwise use callback-scope (message visibility implies authorization).
+      if (data.startsWith("/approve ")) {
+        const approvalChatId = callbackMessage.chat.id;
+        const approvalIsGroup =
+          callbackMessage.chat.type === "group" || callbackMessage.chat.type === "supergroup";
+        const approvalMessageThreadId = callbackMessage.message_thread_id;
+        const approvalIsForum = callbackMessage.chat.is_forum === true;
+        const approvalAuthContext = await resolveTelegramEventAuthorizationContext({
+          chatId: approvalChatId,
+          isForum: approvalIsForum,
+          messageThreadId: approvalMessageThreadId,
+        });
+        const approvalButtonsScope = resolveTelegramInlineButtonsScope({ cfg, accountId });
+        const approvalSenderAuth = authorizeTelegramEventSender({
+          chatId: approvalChatId,
+          chatTitle: callbackMessage.chat.title,
+          isGroup: approvalIsGroup,
+          senderId: callback.from?.id ? String(callback.from.id) : "",
+          senderUsername: callback.from?.username ?? "",
+          mode: approvalButtonsScope === "allowlist" ? "callback-allowlist" : "callback-scope",
+          context: approvalAuthContext,
+        });
+        if (approvalSenderAuth.allowed) {
+          const syntheticMessage = buildSyntheticTextMessage({
+            base: callbackMessage,
+            from: callback.from,
+            text: data,
+          });
+          await processMessage(
+            buildSyntheticContext(ctx, syntheticMessage),
+            [],
+            approvalAuthContext.storeAllowFrom,
+            { forceWasMentioned: true, messageIdOverride: callback.id },
+          );
+        }
+        return;
+      }
+
       const inlineButtonsScope = resolveTelegramInlineButtonsScope({
         cfg,
         accountId,
