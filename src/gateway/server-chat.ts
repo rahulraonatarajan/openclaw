@@ -420,12 +420,17 @@ export function createAgentEventHandler({
               data.result &&
               typeof data.result === "object" &&
               Array.isArray((data.result as { content?: unknown[] }).content) &&
-              (data.result as { content: { type?: string; text?: string }[] }).content.some(
-                (b) =>
-                  b.type === "text" &&
-                  typeof b.text === "string" &&
-                  MEDIA_IMAGE_LINE_RE.test(b.text),
-              );
+              (data.result as { content: unknown[] }).content.some((b) => {
+                if (!b || typeof b !== "object") {
+                  return false;
+                }
+                const block = b as { type?: string; text?: string };
+                return (
+                  block.type === "text" &&
+                  typeof block.text === "string" &&
+                  MEDIA_IMAGE_LINE_RE.test(block.text)
+                );
+              });
             if (!hasMedia) {
               delete data.result;
             }
