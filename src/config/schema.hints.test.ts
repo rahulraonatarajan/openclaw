@@ -136,5 +136,6 @@ describe("mapSensitivePaths", () => {
     expect(hints["channels.googlechat.serviceAccount"]?.sensitive).toBe(true);
     expect(hints["gateway.auth.token"]?.sensitive).toBe(true);
     expect(hints["skills.entries.*.apiKey"]?.sensitive).toBe(true);
+    expect(hints["skills.entries.*.env.*"]?.sensitive).toBe(true);
   });
 });

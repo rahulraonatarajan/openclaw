@@ -728,7 +728,7 @@ export const OpenClawSchema = z
               .object({
                 enabled: z.boolean().optional(),
                 apiKey: SecretInputSchema.optional().register(sensitive),
-                env: z.record(z.string(), z.string()).optional(),
+                env: z.record(z.string(), z.string().register(sensitive)).optional(),
                 config: z.record(z.string(), z.unknown()).optional(),
               })
               .strict(),
