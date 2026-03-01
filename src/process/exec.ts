@@ -6,7 +6,7 @@ import { logDebug, logError } from "../logger.js";
 import { resolveCommandStdio } from "./spawn-utils.js";
 
 const execFileAsync = promisify(execFile);
-const WINDOWS_UNSAFE_SHELL_ARG_PATTERN = /[\r\n"&|<>^%!]/;
+const WINDOWS_UNSAFE_SHELL_ARG_PATTERN = /[\r\n&|<>%!]/;
 
 /**
  * Resolves a command for Windows compatibility.
@@ -64,7 +64,7 @@ export function assertSafeWindowsShellArgs(params: {
     return;
   }
   throw new Error(
-    `Unsafe Windows shell argument: ${unsafeArg}. Remove shell metacharacters (" & | < > ^ % !).`,
+    `Unsafe Windows shell argument: ${unsafeArg}. Remove shell metacharacters (& | < > % !).`,
   );
 }
 
