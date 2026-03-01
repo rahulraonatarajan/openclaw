@@ -1,6 +1,7 @@
 import { type Api, type Context, complete, type Model } from "@mariozechner/pi-ai";
 import { Type } from "@sinclair/typebox";
 import type { OpenClawConfig } from "../../config/config.js";
+import { getAgentScopedMediaLocalRoots } from "../../media/local-roots.js";
 import { resolveUserPath } from "../../utils.js";
 import { getDefaultLocalRoots, loadWebMedia } from "../../web/media.js";
 import { ensureAuthProfileStore, listProfilesForProvider } from "../auth-profiles.js";
@@ -333,12 +334,19 @@ export function createImageTool(options?: {
     : "Analyze one or more images with the configured image model (agents.defaults.imageModel). Use image for a single path/URL, or images for multiple (up to 20). Provide a prompt describing what to analyze.";
 
   const localRoots = (() => {
-    const roots = getDefaultLocalRoots();
+    // When config is available, use getAgentScopedMediaLocalRoots which also
+    // merges channel-specific attachment roots (e.g. iMessage attachmentRoots).
+    // This ensures the image tool can read attachments that were already
+    // validated by the inbound channel.  (Fixes #30170)
+    const cfg = options?.config;
+    const roots = cfg
+      ? Array.from(getAgentScopedMediaLocalRoots(cfg, agentDir))
+      : Array.from(getDefaultLocalRoots());
     const workspaceDir = normalizeWorkspaceDir(options?.workspaceDir);
-    if (!workspaceDir) {
-      return roots;
+    if (workspaceDir && !roots.includes(workspaceDir)) {
+      roots.push(workspaceDir);
     }
-    return Array.from(new Set([...roots, workspaceDir]));
+    return roots;
   })();
 
   return {
