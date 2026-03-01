@@ -3,6 +3,7 @@ import path from "node:path";
 import { type OpenClawConfig, loadConfig } from "../config/config.js";
 import { isRecord } from "../utils.js";
 import { resolveOpenClawAgentDir } from "./agent-paths.js";
+import { normalizeProviderId } from "./model-selection.js";
 import {
   normalizeProviders,
   type ProviderConfig,
@@ -117,25 +118,46 @@ export async function ensureOpenClawModelsJson(
   const cfg = config ?? loadConfig();
   const agentDir = agentDirOverride?.trim() ? agentDirOverride.trim() : resolveOpenClawAgentDir();
 
-  const explicitProviders = cfg.models?.providers ?? {};
+  // Filter out explicitly disabled providers (enabled: false) before resolution.
+  // Normalize disabled keys through the same alias→canonical mapping used in
+  // provider resolution so that aliases like "qwen", "aws-bedrock", "doubao"
+  // correctly suppress their canonical counterparts.
+  const rawProviders = cfg.models?.providers ?? {};
+  const disabledIds = new Set(
+    Object.entries(rawProviders)
+      .filter(([, p]) => p.enabled === false)
+      .map(([id]) => normalizeProviderId(id)),
+  );
+  const explicitProviders = Object.fromEntries(
+    Object.entries(rawProviders).filter(([, p]) => p.enabled !== false),
+  );
   const implicitProviders = await resolveImplicitProviders({ agentDir, explicitProviders });
+  // Suppress implicit providers whose ID was explicitly disabled in config,
+  // so ambient credentials (e.g. MINIMAX_API_KEY) don't re-add a disabled provider.
+  if (implicitProviders) {
+    for (const id of disabledIds) {
+      delete implicitProviders[id];
+    }
+  }
   const providers: Record<string, ProviderConfig> = mergeProviders({
     implicit: implicitProviders,
     explicit: explicitProviders,
   });
   const implicitBedrock = await resolveImplicitBedrockProvider({ agentDir, config: cfg });
-  if (implicitBedrock) {
+  if (implicitBedrock && !disabledIds.has("amazon-bedrock")) {
     const existing = providers["amazon-bedrock"];
     providers["amazon-bedrock"] = existing
       ? mergeProviderModels(implicitBedrock, existing)
       : implicitBedrock;
   }
   const implicitCopilot = await resolveImplicitCopilotProvider({ agentDir });
-  if (implicitCopilot && !providers["github-copilot"]) {
+  if (implicitCopilot && !disabledIds.has("github-copilot") && !providers["github-copilot"]) {
     providers["github-copilot"] = implicitCopilot;
   }
 
-  if (Object.keys(providers).length === 0) {
+  // When all providers are disabled and none resolved implicitly, we still need
+  // to proceed through merge-mode cleanup so stale entries in models.json get removed.
+  if (Object.keys(providers).length === 0 && disabledIds.size === 0) {
     return { agentDir, wrote: false };
   }
 
@@ -153,6 +175,12 @@ export async function ensureOpenClawModelsJson(
       >;
       mergedProviders = {};
       for (const [key, entry] of Object.entries(existingProviders)) {
+        // Skip providers explicitly disabled in config — toggling enabled: false
+        // must remove the provider from the merged output, not preserve the stale entry.
+        // Normalize the existing key so alias-keyed stale entries are also caught.
+        if (disabledIds.has(key) || disabledIds.has(normalizeProviderId(key))) {
+          continue;
+        }
         mergedProviders[key] = entry;
       }
       for (const [key, newEntry] of Object.entries(providers)) {
