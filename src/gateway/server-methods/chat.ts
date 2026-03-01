@@ -9,6 +9,7 @@ import { createReplyDispatcher } from "../../auto-reply/reply/reply-dispatcher.j
 import type { MsgContext } from "../../auto-reply/templating.js";
 import { createReplyPrefixOptions } from "../../channels/reply-prefix.js";
 import { resolveSessionFilePath } from "../../config/sessions.js";
+import { MAX_IMAGE_BYTES } from "../../media/constants.js";
 import { resolveSendPolicy } from "../../sessions/send-policy.js";
 import {
   stripInlineDirectiveTagsForDisplay,
@@ -227,6 +228,26 @@ function buildOversizedHistoryPlaceholder(message?: unknown): Record<string, unk
   };
 }
 
+function messageHasImageData(message: unknown): boolean {
+  if (!message || typeof message !== "object") {
+    return false;
+  }
+  const content = (message as Record<string, unknown>).content;
+  if (!Array.isArray(content)) {
+    return false;
+  }
+  for (const block of content) {
+    if (!block || typeof block !== "object") {
+      continue;
+    }
+    const b = block as Record<string, unknown>;
+    if (b.type === "image" && typeof b.data === "string") {
+      return true;
+    }
+  }
+  return false;
+}
+
 function replaceOversizedChatHistoryMessages(params: {
   messages: unknown[];
   maxSingleMessageBytes: number;
@@ -235,9 +256,14 @@ function replaceOversizedChatHistoryMessages(params: {
   if (messages.length === 0) {
     return { messages, replacedCount: 0 };
   }
+  // Allow much higher cap for messages carrying inline base64 images.
+  // A single 800×800 JPEG is ~100-200KB raw, ~130-270KB as base64.
+  // Three images can easily exceed 512KB, so we allow up to 2MB.
+  const imageMessageCap = Math.max(maxSingleMessageBytes * 16, 2 * 1024 * 1024);
   let replacedCount = 0;
   const next = messages.map((message) => {
-    if (jsonUtf8Bytes(message) <= maxSingleMessageBytes) {
+    const cap = messageHasImageData(message) ? imageMessageCap : maxSingleMessageBytes;
+    if (jsonUtf8Bytes(message) <= cap) {
       return message;
     }
     replacedCount += 1;
@@ -266,6 +292,256 @@ function enforceChatHistoryFinalBudget(params: { messages: unknown[]; maxBytes: 
     return { messages: [placeholder], placeholderCount: 1 };
   }
   return { messages: [], placeholderCount: 0 };
+}
+
+// ---------------------------------------------------------------------------
+// MEDIA: image injection for chat.history
+// ---------------------------------------------------------------------------
+// The image tool emits MEDIA:<container-path> text blocks in tool results.
+// The TUI renders these by reading the file directly (readFileSync on the
+// container path).  The web chat has no filesystem access AND hides tool
+// result messages when the "show thinking" toggle is off.  To ensure images
+// are always visible, we resolve the paths server-side and inject the base64
+// data into the NEXT assistant message (which always renders regardless of
+// the thinking toggle).
+// ---------------------------------------------------------------------------
+
+const MEDIA_IMAGE_PATH_RE = /^MEDIA:\s*`?(.+\.(?:png|jpe?g|gif|webp))`?\s*$/;
+
+const MIME_BY_EXT: Record<string, string> = {
+  ".png": "image/png",
+  ".gif": "image/gif",
+  ".webp": "image/webp",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+};
+
+function extractMediaImagePaths(text: string): string[] {
+  const paths: string[] = [];
+  for (const line of text.split("\n")) {
+    const match = line.match(MEDIA_IMAGE_PATH_RE);
+    if (match?.[1]) {
+      const raw = match[1].trim();
+      if (raw && path.isAbsolute(raw) && !raw.includes("\0")) {
+        paths.push(raw);
+      }
+    }
+  }
+  return paths;
+}
+
+function readImageAsBase64(filePath: string): { data: string; media_type: string } | null {
+  try {
+    const stat = fs.statSync(filePath);
+    if (!stat.isFile() || stat.size > MAX_IMAGE_BYTES || stat.size === 0) {
+      return null;
+    }
+    const buf = fs.readFileSync(filePath);
+    const ext = path.extname(filePath).toLowerCase();
+    const mime = MIME_BY_EXT[ext];
+    if (!mime) {
+      return null;
+    }
+    return { data: buf.toString("base64"), media_type: mime };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Collect MEDIA: image paths from tool_result content blocks.
+ */
+function collectMediaImagesFromBlock(block: Record<string, unknown>): Array<{
+  type: string;
+  data: string;
+  media_type: string;
+}> {
+  const bType = typeof block.type === "string" ? block.type : "";
+  if (bType !== "tool_result" && bType !== "toolresult") {
+    return [];
+  }
+
+  const texts: string[] = [];
+  if (typeof block.content === "string") {
+    texts.push(block.content);
+  } else if (Array.isArray(block.content)) {
+    for (const nested of block.content as unknown[]) {
+      if (
+        nested &&
+        typeof nested === "object" &&
+        (nested as Record<string, unknown>).type === "text" &&
+        typeof (nested as Record<string, unknown>).text === "string"
+      ) {
+        texts.push((nested as Record<string, unknown>).text as string);
+      }
+    }
+  }
+
+  const images: Array<{ type: string; data: string; media_type: string }> = [];
+  for (const text of texts) {
+    for (const filePath of extractMediaImagePaths(text)) {
+      const img = readImageAsBase64(filePath);
+      if (img) {
+        images.push({ type: "image", ...img });
+      }
+    }
+  }
+  return images;
+}
+
+/** Regex to extract absolute image paths from a shell command string. */
+const IMAGE_PATH_IN_COMMAND_RE = /(?:^|\s)(\/[^\s'"`;|&>]+\.(?:png|jpe?g|gif|webp))\b/gi;
+
+/** Known image-viewer command patterns (view-image skill, common CLIs). */
+const IMAGE_VIEWER_CMD_RE =
+  /\b(?:view[-_]?image|imgcat|icat|viu|timg|catimg|chafa|kitty\s+icat)\b/i;
+
+const TOOL_USE_TYPES = new Set(["toolcall", "tool_call", "tooluse", "tool_use"]);
+
+/**
+ * Extract image file paths from exec tool_use blocks whose command looks
+ * like an image-viewer invocation (e.g. `sh /app/view-image.sh /path.jpg`).
+ * Only paths that actually exist on disk are returned.
+ */
+function collectImagePathsFromToolUse(
+  block: Record<string, unknown>,
+  seen: Set<string>,
+): Array<{ type: string; data: string; media_type: string }> {
+  const kind = (typeof block.type === "string" ? block.type : "").toLowerCase();
+  if (!TOOL_USE_TYPES.has(kind) && !(typeof block.name === "string" && block.arguments != null)) {
+    return [];
+  }
+
+  const name = (typeof block.name === "string" ? block.name : "").toLowerCase();
+  if (name !== "exec") {
+    return [];
+  }
+
+  // Extract the command string from arguments/input.
+  const args = block.arguments ?? block.input ?? block.args;
+  let command = "";
+  if (typeof args === "string") {
+    try {
+      const parsed = JSON.parse(args);
+      command = typeof parsed?.command === "string" ? parsed.command : "";
+    } catch {
+      command = args;
+    }
+  } else if (args && typeof args === "object") {
+    const a = args as Record<string, unknown>;
+    if (typeof a.command === "string") {
+      command = a.command;
+    }
+  }
+  if (!command) {
+    return [];
+  }
+
+  // Only proceed for commands that look like image viewers.
+  if (!IMAGE_VIEWER_CMD_RE.test(command)) {
+    return [];
+  }
+
+  const images: Array<{ type: string; data: string; media_type: string }> = [];
+  let match: RegExpExecArray | null;
+  IMAGE_PATH_IN_COMMAND_RE.lastIndex = 0;
+  while ((match = IMAGE_PATH_IN_COMMAND_RE.exec(command)) !== null) {
+    const p = match[1];
+    if (!p || !path.isAbsolute(p) || p.includes("\0") || seen.has(p)) {
+      continue;
+    }
+    const img = readImageAsBase64(p);
+    if (img) {
+      images.push({ type: "image", ...img });
+      seen.add(p);
+    }
+  }
+  return images;
+}
+
+/**
+ * Scan messages for images referenced by tool results or tool calls, read them
+ * from the container filesystem, and inject base64 image blocks into the next
+ * assistant text message so the web chat always displays them (even when the
+ * "show thinking" toggle hides tool result messages).
+ *
+ * Two collection strategies run in parallel:
+ *  1. MEDIA: text lines in tool_result content  (from the dedicated image tool)
+ *  2. Image paths in exec tool_use commands     (from the view-image skill)
+ */
+function injectMediaImagesIntoHistory(messages: unknown[]): unknown[] {
+  if (messages.length === 0) {
+    return messages;
+  }
+
+  // Shallow-clone each message object so we can mutate content arrays safely.
+  const result: unknown[] = messages.map((m) =>
+    m && typeof m === "object" ? { ...(m as Record<string, unknown>) } : m,
+  );
+
+  let pendingImages: Array<{ type: string; data: string; media_type: string }> = [];
+  const seenPaths = new Set<string>();
+
+  for (let i = 0; i < result.length; i++) {
+    const msg = result[i];
+    if (!msg || typeof msg !== "object") {
+      continue;
+    }
+    const entry = msg as Record<string, unknown>;
+    const content = entry.content;
+    if (!Array.isArray(content)) {
+      continue;
+    }
+
+    for (const block of content) {
+      if (!block || typeof block !== "object") {
+        continue;
+      }
+      const b = block as Record<string, unknown>;
+
+      // Strategy 1: Collect images from MEDIA: lines in tool_result content.
+      const mediaImages = collectMediaImagesFromBlock(b);
+      if (mediaImages.length > 0) {
+        pendingImages.push(...mediaImages);
+      }
+
+      // Strategy 2: Collect images from exec commands with image-viewer patterns.
+      const execImages = collectImagePathsFromToolUse(b, seenPaths);
+      if (execImages.length > 0) {
+        pendingImages.push(...execImages);
+      }
+    }
+
+    // Inject accumulated images into the next text-only assistant message.
+    if (pendingImages.length > 0 && typeof entry.role === "string" && entry.role === "assistant") {
+      const hasText = content.some(
+        (b: unknown) =>
+          b &&
+          typeof b === "object" &&
+          (b as Record<string, unknown>).type === "text" &&
+          typeof (b as Record<string, unknown>).text === "string" &&
+          ((b as Record<string, unknown>).text as string).trim().length > 0,
+      );
+      const hasToolUse = content.some((b: unknown) => {
+        if (!b || typeof b !== "object") {
+          return false;
+        }
+        const k = (
+          typeof (b as Record<string, unknown>).type === "string"
+            ? ((b as Record<string, unknown>).type as string)
+            : ""
+        ).toLowerCase();
+        return TOOL_USE_TYPES.has(k);
+      });
+      // Only inject into the final assistant message (text, no new tool calls).
+      if (hasText && !hasToolUse) {
+        entry.content = [...content, ...pendingImages];
+        pendingImages = [];
+      }
+    }
+  }
+
+  return result;
 }
 
 function resolveTranscriptPath(params: {
@@ -557,10 +833,13 @@ export const chatHandlers: GatewayRequestHandlers = {
     const sliced = rawMessages.length > max ? rawMessages.slice(-max) : rawMessages;
     const sanitized = stripEnvelopeFromMessages(sliced);
     const normalized = sanitizeChatHistoryMessages(sanitized);
+    // Resolve MEDIA:<path> references in tool results to inline base64 images
+    // so the web chat can display them (the browser has no container filesystem access).
+    const withImages = injectMediaImagesIntoHistory(normalized);
     const maxHistoryBytes = getMaxChatHistoryMessagesBytes();
     const perMessageHardCap = Math.min(CHAT_HISTORY_MAX_SINGLE_MESSAGE_BYTES, maxHistoryBytes);
     const replaced = replaceOversizedChatHistoryMessages({
-      messages: normalized,
+      messages: withImages,
       maxSingleMessageBytes: perMessageHardCap,
     });
     const capped = capArrayByJsonBytes(replaced.messages, maxHistoryBytes).items;
