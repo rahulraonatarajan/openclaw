@@ -8,6 +8,7 @@ const FeishuDomainSchema = z.union([
   z.string().url().startsWith("https://"),
 ]);
 const FeishuConnectionModeSchema = z.enum(["websocket", "webhook"]);
+const DispatchModeSchema = z.enum(["auto", "plugin"]);
 
 const ToolPolicySchema = z
   .object({
@@ -53,6 +54,13 @@ const ChannelHeartbeatVisibilitySchema = z
   .object({
     visibility: z.enum(["visible", "hidden"]).optional(),
     intervalMs: z.number().int().positive().optional(),
+  })
+  .strict()
+  .optional();
+
+const PluginModeConfigSchema = z
+  .object({
+    forwardControlCommands: z.boolean().optional(),
   })
   .strict()
   .optional();
@@ -158,6 +166,7 @@ const FeishuSharedConfigShape = {
   blockStreamingCoalesce: BlockStreamingCoalesceSchema,
   mediaMaxMb: z.number().positive().optional(),
   heartbeat: ChannelHeartbeatVisibilitySchema,
+  pluginMode: PluginModeConfigSchema,
   renderMode: RenderModeSchema,
   streaming: StreamingModeSchema,
   tools: FeishuToolsConfigSchema,
@@ -181,6 +190,7 @@ export const FeishuAccountConfigSchema = z
     verificationToken: z.string().optional(),
     domain: FeishuDomainSchema.optional(),
     connectionMode: FeishuConnectionModeSchema.optional(),
+    dispatchMode: DispatchModeSchema.optional(),
     webhookPath: z.string().optional(),
     ...FeishuSharedConfigShape,
     groupSessionScope: GroupSessionScopeSchema,
@@ -198,6 +208,7 @@ export const FeishuConfigSchema = z
     verificationToken: z.string().optional(),
     domain: FeishuDomainSchema.optional().default("feishu"),
     connectionMode: FeishuConnectionModeSchema.optional().default("websocket"),
+    dispatchMode: DispatchModeSchema.optional().default("auto"),
     webhookPath: z.string().optional().default("/feishu/events"),
     ...FeishuSharedConfigShape,
     dmPolicy: DmPolicySchema.optional().default("pairing"),
