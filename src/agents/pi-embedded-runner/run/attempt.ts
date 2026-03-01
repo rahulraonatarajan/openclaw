@@ -1087,6 +1087,7 @@ export async function runEmbeddedAttempt(
         enforceFinalTag: params.enforceFinalTag,
         config: params.config,
         sessionKey: params.sessionKey ?? params.sessionId,
+        agentId: sessionAgentId,
       });
 
       const {
