@@ -700,7 +700,7 @@ export function attachGatewayWsMessageHandler(params: {
           clientIp: browserRateLimitClientIp,
           verifyDeviceToken,
         }));
-        if (!authOk) {
+        if (!authOk && !(isControlUi && controlUiAuthPolicy.allowBypass)) {
           rejectUnauthorized(authResult);
           return;
         }
