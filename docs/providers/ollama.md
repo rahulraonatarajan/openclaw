@@ -275,6 +275,80 @@ ps aux | grep ollama
 ollama serve
 ```
 
+## Common pitfalls
+
+### Placeholder API key required
+
+**Symptom:** Ollama models do not appear in `openclaw models list`.
+
+**Likely cause:** The `OLLAMA_API_KEY` environment variable is not set. Even though Ollama does not require authentication, OpenClaw uses this field to enable provider discovery.
+
+**Fix:** Set a placeholder value:
+
+```bash
+export OLLAMA_API_KEY="ollama-local"
+```
+
+### Docker networking (gateway in container, Ollama on host)
+
+**Symptom:** Connection refused or timeout errors when the gateway runs in Docker.
+
+**Likely cause:** `localhost` inside the container resolves to the container itself, not the host where Ollama is running.
+
+**Fix:**
+
+- **macOS / Windows:** Use `host.docker.internal:11434` in your `baseUrl`.
+- **Linux:** Use the Docker bridge gateway IP (commonly `172.17.0.1`; verify with `docker network inspect bridge`).
+
+Example explicit config:
+
+```json5
+{
+  models: {
+    providers: {
+      ollama: {
+        baseUrl: "http://host.docker.internal:11434",
+        apiKey: "ollama-local",
+        api: "ollama",
+      },
+    },
+  },
+}
+```
+
+### Models not appearing after explicit config
+
+**Symptom:** You defined `models.providers.ollama` but models do not appear.
+
+**Likely cause:** When you explicitly configure a provider, OpenClaw may not auto-discover models from that provider. You may need to list models manually.
+
+**Fix:** Either remove the explicit provider entry to re-enable discovery, or add your models explicitly:
+
+```json5
+{
+  models: {
+    providers: {
+      ollama: {
+        baseUrl: "http://host:11434",
+        apiKey: "ollama-local",
+        api: "ollama",
+        models: [
+          { id: "<your-model>", name: "My Model" },
+        ],
+      },
+    },
+  },
+}
+```
+
+### Fallback provider auth errors
+
+**Symptom:** Auth errors appear when your local model is unavailable and OpenClaw tries a fallback.
+
+**Likely cause:** The fallback provider (e.g., Anthropic, OpenAI) does not have valid credentials configured.
+
+**Fix:** Ensure all providers listed in `model.fallbacks` have valid API keys or auth profiles configured before enabling fallbacks.
+
 ## See Also
 
 - [Model Providers](/concepts/model-providers) - Overview of all providers
