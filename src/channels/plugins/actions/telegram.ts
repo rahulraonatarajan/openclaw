@@ -29,6 +29,11 @@ function readTelegramSendParams(params: Record<string, unknown>) {
   const asVoice = typeof params.asVoice === "boolean" ? params.asVoice : undefined;
   const silent = typeof params.silent === "boolean" ? params.silent : undefined;
   const quoteText = readStringParam(params, "quoteText");
+  const rawLinkPreviewOptions = params.linkPreviewOptions ?? params.link_preview_options;
+  const linkPreviewOptions =
+    rawLinkPreviewOptions != null && typeof rawLinkPreviewOptions === "object"
+      ? (rawLinkPreviewOptions as Record<string, unknown>)
+      : undefined;
   return {
     to,
     content,
@@ -39,6 +44,7 @@ function readTelegramSendParams(params: Record<string, unknown>) {
     asVoice,
     silent,
     quoteText: quoteText ?? undefined,
+    linkPreviewOptions,
   };
 }
 
